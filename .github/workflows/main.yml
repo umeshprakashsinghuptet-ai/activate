@@ -2,7 +2,6 @@ name: UPS INFINITY V1000 - OMNI SUPREMO ZIP Installer
 
 on:
   workflow_dispatch:
-
   push:
     paths:
       - '**/UPS_INFINITY_OMNI_SUPREMO_V1000.zip'
@@ -10,6 +9,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: ups-infinity-zip-installer-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   extract-and-install:
@@ -19,77 +22,62 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Locate Original ZIP
         id: locate
         shell: bash
         run: |
           ZIP_NAME="UPS_INFINITY_OMNI_SUPREMO_V1000.zip"
-
           ZIP_PATH=$(find . -type f -name "$ZIP_NAME" \
             -not -path './.git/*' -print -quit)
 
           if [ -z "$ZIP_PATH" ]; then
             echo "::error::Original ZIP not found."
-            echo "Upload $ZIP_NAME to this repository first."
             exit 1
           fi
 
           echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
-          echo "Found ZIP: $ZIP_PATH"
+          echo "ZIP found: $ZIP_PATH"
 
       - name: Install Unzip
         run: |
           sudo apt-get update
           sudo apt-get install -y unzip
 
-      - name: Inspect ZIP Archive
-        shell: bash
-        run: |
-          unzip -l "${{ steps.locate.outputs.zip_path }}"
-
-      - name: Extract Original Files
-        shell: bash
+      - name: Extract Original ZIP
         run: |
           mkdir -p extracted
-
-          unzip -o \
-            "${{ steps.locate.outputs.zip_path }}" \
-            -d extracted
+          unzip -o "${{ steps.locate.outputs.zip_path }}" -d extracted
 
       - name: Verify Required Files
-        shell: bash
         run: |
           set -e
-
           test -s extracted/index.html
           test -s extracted/UPS_INFINITY_OMNI_SUPREMO_V1000.json
+          echo "Both required files verified."
 
-          echo "HTML file found."
-          echo "Master JSON file found."
-
-      - name: Validate JSON
-        shell: bash
+      - name: Validate Master JSON
         run: |
           python3 -m json.tool \
             extracted/UPS_INFINITY_OMNI_SUPREMO_V1000.json \
             > /dev/null
+          echo "JSON validation passed."
 
-          echo "JSON syntax validation passed."
-
-      - name: Install Files in Repository Root
-        shell: bash
+      - name: Install Files
         run: |
           cp extracted/index.html ./index.html
-
           cp extracted/UPS_INFINITY_OMNI_SUPREMO_V1000.json \
             ./UPS_INFINITY_OMNI_SUPREMO_V1000.json
 
-          echo "Files copied to repository root."
-
-      - name: Commit Extracted Files
+      - name: Commit and Safely Push
         shell: bash
+        env:
+          BRANCH: ${{ github.ref_name }}
         run: |
+          set -e
+
           git config user.name "github-actions[bot]"
           git config user.email \
             "41898282+github-actions[bot]@users.noreply.github.com"
@@ -98,16 +86,36 @@ jobs:
           git add UPS_INFINITY_OMNI_SUPREMO_V1000.json
 
           if git diff --cached --quiet; then
-            echo "No changes to commit."
-          else
-            git commit -m "Install UPS INFINITY V1000 original ZIP files"
-            git push
+            echo "No file changes to commit."
+            exit 0
           fi
 
-      - name: Final Verification
-        shell: bash
+          git commit -m "Install UPS INFINITY V1000 extracted files"
+
+          for attempt in 1 2 3; do
+            echo "Push attempt: $attempt"
+
+            git fetch origin "$BRANCH"
+
+            if ! git rebase "origin/$BRANCH"; then
+              git rebase --abort || true
+              echo "::error::Rebase conflict. Manual review required."
+              exit 1
+            fi
+
+            if git push origin "HEAD:$BRANCH"; then
+              echo "Push successful."
+              exit 0
+            fi
+
+            sleep 3
+          done
+
+          echo "::error::Push failed after three attempts."
+          exit 1
+
+      - name: Final File Verification
         run: |
           test -s index.html
           test -s UPS_INFINITY_OMNI_SUPREMO_V1000.json
-
-          echo "UPS INFINITY V1000 extraction completed."
+          echo "UPS INFINITY V1000 installation verified."
