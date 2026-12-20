@@ -1,99 +1,113 @@
-name: UPS INFINITY V1000 - Automatic ZIP Extraction
+name: UPS INFINITY V1000 - OMNI SUPREMO ZIP Installer
 
 on:
   workflow_dispatch:
 
   push:
     paths:
-      - "UPS_INFINITY_Z1000_REMEDIATED_20261219.zip"
+      - '**/UPS_INFINITY_OMNI_SUPREMO_V1000.zip'
+      - '.github/workflows/main.yml'
 
 permissions:
   contents: write
 
 jobs:
-  unzip-and-deploy:
-    name: Extract and Verify UPS INFINITY
+  extract-and-install:
+    name: Extract and Verify Original ZIP
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Check ZIP File
+      - name: Locate Original ZIP
+        id: locate
         shell: bash
         run: |
-          ZIP_FILE="UPS_INFINITY_Z1000_REMEDIATED_20261219.zip"
+          ZIP_NAME="UPS_INFINITY_OMNI_SUPREMO_V1000.zip"
 
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "::error::ZIP file not found in repository root."
+          ZIP_PATH=$(find . -type f -name "$ZIP_NAME" \
+            -not -path './.git/*' -print -quit)
+
+          if [ -z "$ZIP_PATH" ]; then
+            echo "::error::Original ZIP not found."
+            echo "Upload $ZIP_NAME to this repository first."
             exit 1
           fi
 
-          echo "ZIP file found."
+          echo "zip_path=$ZIP_PATH" >> "$GITHUB_OUTPUT"
+          echo "Found ZIP: $ZIP_PATH"
 
       - name: Install Unzip
         run: |
           sudo apt-get update
           sudo apt-get install -y unzip
 
-      - name: Extract ZIP Archive
+      - name: Inspect ZIP Archive
+        shell: bash
+        run: |
+          unzip -l "${{ steps.locate.outputs.zip_path }}"
+
+      - name: Extract Original Files
         shell: bash
         run: |
           mkdir -p extracted
 
           unzip -o \
-            UPS_INFINITY_Z1000_REMEDIATED_20261219.zip \
+            "${{ steps.locate.outputs.zip_path }}" \
             -d extracted
 
-      - name: Verify All Required Files
+      - name: Verify Required Files
         shell: bash
         run: |
           set -e
 
           test -s extracted/index.html
-          test -s extracted/UPS_INFINITY_Z1000.html
-          test -s extracted/UPS_INFINITY_Z1000_MASTER_CONFIG.json
-          test -s extracted/AUDIT_REPORT.json
-          test -s extracted/README.txt
+          test -s extracted/UPS_INFINITY_OMNI_SUPREMO_V1000.json
 
-          echo "All five required files verified."
+          echo "HTML file found."
+          echo "Master JSON file found."
 
-      - name: Copy Files to Repository Root
+      - name: Validate JSON
         shell: bash
         run: |
-          cp extracted/index.html .
-          cp extracted/UPS_INFINITY_Z1000.html .
-          cp extracted/UPS_INFINITY_Z1000_MASTER_CONFIG.json .
-          cp extracted/AUDIT_REPORT.json .
-          cp extracted/README.txt .
+          python3 -m json.tool \
+            extracted/UPS_INFINITY_OMNI_SUPREMO_V1000.json \
+            > /dev/null
 
-      - name: Validate JSON Files
+          echo "JSON syntax validation passed."
+
+      - name: Install Files in Repository Root
         shell: bash
         run: |
-          python3 -m json.tool UPS_INFINITY_Z1000_MASTER_CONFIG.json > /dev/null
-          python3 -m json.tool AUDIT_REPORT.json > /dev/null
+          cp extracted/index.html ./index.html
 
-          echo "JSON validation passed."
+          cp extracted/UPS_INFINITY_OMNI_SUPREMO_V1000.json \
+            ./UPS_INFINITY_OMNI_SUPREMO_V1000.json
+
+          echo "Files copied to repository root."
 
       - name: Commit Extracted Files
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
 
           git add index.html
-          git add UPS_INFINITY_Z1000.html
-          git add UPS_INFINITY_Z1000_MASTER_CONFIG.json
-          git add AUDIT_REPORT.json
-          git add README.txt
+          git add UPS_INFINITY_OMNI_SUPREMO_V1000.json
 
           if git diff --cached --quiet; then
             echo "No changes to commit."
           else
-            git commit -m "Deploy UPS INFINITY V1000 extracted files"
+            git commit -m "Install UPS INFINITY V1000 original ZIP files"
             git push
           fi
 
-      - name: Workflow Complete
+      - name: Final Verification
+        shell: bash
         run: |
-          echo "UPS INFINITY V1000 ZIP extraction completed."
+          test -s index.html
+          test -s UPS_INFINITY_OMNI_SUPREMO_V1000.json
+
+          echo "UPS INFINITY V1000 extraction completed."
